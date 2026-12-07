@@ -14,4 +14,4 @@ Source code can be found under the `src` directory. Running `npm run build` will
 
 ## formatting
 
-A minimal attempt at keeping a consistent code style is can be applied by running `npm run fmt`.
+A minimal attempt at keeping a consistent code style is can be applied by running `npm run format`.

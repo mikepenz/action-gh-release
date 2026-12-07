@@ -1,5 +1,5 @@
 import {globSync} from 'glob'
-import {statSync, readFileSync} from 'fs'
+import {statSync, readFileSync, realpathSync} from 'fs'
 import {homedir} from 'os'
 import * as pathLib from 'path'
 
@@ -9,6 +9,7 @@ export interface Config {
   github_token: string
   github_ref: string
   github_repository: string
+  github_workspace?: string
   // user provided
   input_name?: string
   input_tag_name?: string
@@ -23,6 +24,7 @@ export interface Config {
   input_prerelease?: boolean
   input_fail_on_unmatched_files?: boolean
   input_fail_on_asset_upload_issue?: boolean
+  input_restrict_to_workspace?: boolean
   input_target_commitish?: string
   input_discussion_category_name?: string
   input_generate_release_notes?: boolean
@@ -60,6 +62,9 @@ export const releaseBody = (config: Config): string | undefined => {
     try {
       return readFileSync(config.input_body_path, 'utf8')
     } catch (err: any) {
+      if (config.input_fail_on_unmatched_files) {
+        throw new Error(`Failed to read body_path "${config.input_body_path}" (${err?.code ?? 'ERR'}).`)
+      }
       console.warn(
         `⚠️ Failed to read body_path "${config.input_body_path}" (${err?.code ?? 'ERR'}). Falling back to 'body' input.`
       )
@@ -144,6 +149,7 @@ export const parseConfig = (env: Env): Config => {
     github_token: parseToken(env),
     github_ref: env.GITHUB_REF || '',
     github_repository: env.INPUT_REPOSITORY || env.GITHUB_REPOSITORY || '',
+    github_workspace: env.GITHUB_WORKSPACE || undefined,
     input_name: env.INPUT_NAME,
     input_tag_name: normalizeTagName(env.INPUT_TAG_NAME?.trim()),
     input_body: env.INPUT_BODY,
@@ -156,6 +162,7 @@ export const parseConfig = (env: Env): Config => {
     input_prerelease: env.INPUT_PRERELEASE ? env.INPUT_PRERELEASE === 'true' : undefined,
     input_fail_on_unmatched_files: env.INPUT_FAIL_ON_UNMATCHED_FILES === 'true',
     input_fail_on_asset_upload_issue: env.INPUT_FAIL_ON_ASSET_UPLOAD_ISSUE === 'true',
+    input_restrict_to_workspace: env.INPUT_RESTRICT_TO_WORKSPACE === 'true',
     input_target_commitish: env.INPUT_TARGET_COMMITISH || undefined,
     input_discussion_category_name: env.INPUT_DISCUSSION_CATEGORY_NAME || undefined,
     input_generate_release_notes: env.INPUT_GENERATE_RELEASE_NOTES === 'true',
@@ -193,7 +200,42 @@ export const normalizeFilePattern = (
   return normalizeGlobPattern(expandHomePattern(pattern, homeDirectory), platform)
 }
 
-export const paths = (patterns: string[], cwd?: string): string[] => {
+export interface PathsOptions {
+  /** When true, files whose realpath is outside `workspace` are rejected with an error. */
+  restrictToWorkspace?: boolean
+  /** Workspace root, normally GITHUB_WORKSPACE. */
+  workspace?: string
+}
+
+export const isWithinDirectory = (file: string, directory: string): boolean => {
+  const rel = pathLib.relative(directory, file)
+  return rel === '' || (!rel.startsWith('..') && !pathLib.isAbsolute(rel))
+}
+
+export const assertWithinWorkspace = (file: string, workspace: string | undefined): void => {
+  if (!workspace) {
+    throw new Error('restrict_to_workspace is enabled but GITHUB_WORKSPACE is not set')
+  }
+  const realFile = realpathSync(file)
+  const realWorkspace = realpathSync(workspace)
+  if (!isWithinDirectory(realFile, realWorkspace)) {
+    throw new Error(`File '${file}' resolves to '${realFile}', which is outside the workspace '${realWorkspace}'`)
+  }
+}
+
+/** Returns a warning message when the file is likely to contain repository internals or secrets. */
+export const sensitiveFileWarning = (file: string): string | undefined => {
+  const segments = file.split(/[\\/]+/)
+  if (segments.slice(0, -1).includes('.git')) {
+    return `Uploading '${file}', which is inside a .git directory. This may expose repository internals or credentials.`
+  }
+  if (segments[segments.length - 1] === '.env') {
+    return `Uploading '${file}', a .env file. This may expose secrets.`
+  }
+  return undefined
+}
+
+export const paths = (patterns: string[], cwd?: string, options: PathsOptions = {}): string[] => {
   return patterns.reduce((acc: string[], pattern: string): string[] => {
     const matches = globSync(normalizeFilePattern(pattern), {cwd, dot: true, absolute: false})
     const resolved = matches
@@ -205,6 +247,9 @@ export const paths = (patterns: string[], cwd?: string): string[] => {
           return false
         }
       })
+    if (options.restrictToWorkspace) {
+      resolved.forEach(p => assertWithinWorkspace(p, options.workspace))
+    }
     return acc.concat(resolved)
   }, [])
 }

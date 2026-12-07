@@ -28,7 +28,8 @@ jobs:
         run: |
           npm run all
 
-  commit-dist:
+  # Builds dist from the (not yet reviewed) PR code without any secrets or write access.
+  build-dist:
     needs: build
     if: |
       github.event_name == 'pull_request' &&
@@ -37,7 +38,7 @@ jobs:
       (github.actor == github.repository_owner || github.actor == 'renovate-mike[bot]')
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -46,9 +47,41 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '24'
-      # --ignore-scripts: this job installs not-yet-reviewed dependency bumps while
-      # holding contents: write and RENOVATE_TOKEN, so lifecycle scripts stay off.
+      # --ignore-scripts: not-yet-reviewed dependency bumps must not run lifecycle scripts.
       - run: npm ci --ignore-scripts && npm run build && npm run package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rebuilt-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Never executes PR code: it only checks out the branch, copies in the built dist
+  # artifact, and pushes it using RENOVATE_TOKEN.
+  commit-dist:
+    needs: build-dist
+    if: |
+      github.event_name == 'pull_request' &&
+      startsWith(github.head_ref, 'renovate/') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.actor == github.repository_owner || github.actor == 'renovate-mike[bot]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # download the artifact with the job token
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          persist-credentials: false
+      - name: Download rebuilt dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          rm -rf dist
+          gh run download "$RUN_ID" --repo "$REPOSITORY" --name rebuilt-dist --dir dist
       - name: Commit rebuilt dist
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
@@ -69,6 +102,22 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+
+      - name: Verify dist is up to date
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          npm run package
+          git diff --exit-code dist/
+          if [ -n "$(git status --porcelain dist/)" ]; then
+            echo "dist/ is not up to date or has untracked files:"
+            git status --porcelain dist/
+            exit 1
+          fi
 
       - name: "Build Changelog"
         id: github_release

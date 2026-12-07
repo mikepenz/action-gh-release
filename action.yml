@@ -7,7 +7,7 @@ inputs:
     description: "Note-worthy description of changes in release"
     required: false
   body_path:
-    description: "Path to load note-worthy description of changes in release from"
+    description: "Path to load note-worthy description of changes in release from. If it cannot be read, falls back to `body` unless `fail_on_unmatched_files` is true, in which case the action fails"
     required: false
   name:
     description: "Gives the release a custom name. Defaults to tag name"
@@ -44,6 +44,10 @@ inputs:
   fail_on_asset_upload_issue:
     description: "Fails if any of the `files` fail to upload during the release. Defaults to false"
     required: false
+  restrict_to_workspace:
+    description: "Fail if any file matched by `files` resolves (after following symlinks) to a path outside GITHUB_WORKSPACE. Defaults to false"
+    required: false
+    default: 'false'
   repository:
     description: "Repository to make releases against, in <owner>/<repo> format"
     required: false
@@ -77,8 +81,6 @@ inputs:
   make_latest:
     description: "Specifies whether this release should be set as the latest release for the repository. Drafts and prereleases cannot be set as latest. Can be `true`, `false`, or `legacy`. Uses GitHub api default if not provided"
     required: false
-env:
-  GITHUB_TOKEN: "As provided by Github Actions"
 outputs:
   url:
     description: "URL to the Release HTML Page"
