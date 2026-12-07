@@ -472,7 +472,7 @@ const createNewRelease = async (
   } catch (error: any) {
     const status = errorStatus(error)
     console.log(`⚠️ GitHub release failed with status: ${status}`)
-    console.log(`${JSON.stringify(error?.response?.data) ?? errorMessage(error)}`)
+    console.log(`${error?.response?.data ? JSON.stringify(error.response.data) : errorMessage(error)}`)
 
     switch (status) {
       case 403:

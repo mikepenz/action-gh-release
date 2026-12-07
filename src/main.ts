@@ -1,5 +1,5 @@
 import * as core from '@actions/core'
-import {paths, parseConfig, isTag, unmatchedPatterns, uploadUrl} from './util.js'
+import {paths, parseConfig, isTag, unmatchedPatterns, uploadUrl, sensitiveFileWarning} from './util.js'
 import {release, upload, finalizeRelease, GitHubReleaser, Release} from './github.js'
 import {getOctokit} from '@actions/github'
 
@@ -51,7 +51,16 @@ async function run(): Promise<void> {
       if (!config.input_files || config.input_files.length === 0) {
         return
       }
-      const files = paths(config.input_files, config.input_working_directory)
+      const files = paths(config.input_files, config.input_working_directory, {
+        restrictToWorkspace: config.input_restrict_to_workspace,
+        workspace: config.github_workspace
+      })
+      for (const file of files) {
+        const warning = sensitiveFileWarning(file)
+        if (warning) {
+          core.warning(warning)
+        }
+      }
       if (files.length === 0) {
         if (config.input_fail_on_unmatched_files) {
           throw new Error(`⚠️ ${config.input_files} not include valid file.`)
